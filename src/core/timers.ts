@@ -291,6 +291,14 @@ export function trimShare(timer: Timer, keepMs: number, nowIso: string): void {
 }
 
 /**
+ * A number smaller than the count was typed into the entry and the timer has
+ * not counted since: the cut left its latest stretch switched off.
+ */
+export function isCutToTyped(timer: Timer): boolean {
+  return timer.spans[timer.spans.length - 1]?.off === true;
+}
+
+/**
  * A number was typed into the entry: what its timer counted stays as it is.
  * Only a number smaller than that cuts the timer down to it. Call with the
  * timers credited, before the number is written.

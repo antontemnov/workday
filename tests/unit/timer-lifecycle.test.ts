@@ -750,5 +750,16 @@ test('suggested timers default to off, switch one by one and survive other patch
   assert.throws(() => buildPatchedConfig(widget, patchOf({ suggested: { meeting: 'yes' } })), /timer\.suggested/);
 });
 
+test('the rounding block changes by a patch, keeps the earlier months and survives other patches', () => {
+  const off = buildPatchedConfig(config, { report: { roundingMinutes: 0 } });
+  assert.equal(off.report.roundingMinutes, 0);
+  assert.equal(off.report.earlier?.length, 1);
+  assert.equal(off.report.earlier?.[0].roundingMinutes, 15);
+  assert.equal(buildPatchedConfig(off, { boundaryHour: 5 }).report, off.report);
+  assert.equal(buildPatchedConfig(config, { report: { roundingMinutes: 15 } }).report, config.report, 'the same block is no change');
+  assert.throws(() => buildPatchedConfig(config, { report: { roundingMinutes: -5 } }), /roundingMinutes/);
+  assert.throws(() => buildPatchedConfig(config, { report: { roundingMinutes: 7.5 } }), /roundingMinutes/);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

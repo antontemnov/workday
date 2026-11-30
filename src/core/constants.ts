@@ -215,6 +215,10 @@ export const NOTIFICATION_MEMO_TTL_MS = 60_000;
 export const TEST_NOTIFICATION_DEFAULT_MINUTES = 5;
 export const TEST_NOTIFICATION_MAX_MINUTES = 60;
 
+// ─── Report rounding ─────────────────────────────────────────────────────
+// Default for config report.roundingMinutes (0 = no rounding).
+export const DEFAULT_ROUNDING_MINUTES = 15;
+
 // ─── Idle auto-close ─────────────────────────────────────────────────────
 // Default for config session.idleCloseHours (0 = disabled).
 export const DEFAULT_IDLE_CLOSE_HOURS = 3;

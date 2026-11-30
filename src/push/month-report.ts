@@ -1,5 +1,5 @@
 import { readDailyLog, computeTotalClaimedMs } from '../core/daily-log.js';
-import { computeWorkingDate } from '../core/config.js';
+import { computeWorkingDate, roundingMinutesFor } from '../core/config.js';
 import { toStoredSessionDetail } from '../core/session-detail.js';
 import { DayStatus } from '../core/types.js';
 import { MonthDayStatus } from '../core/types.js';
@@ -192,6 +192,6 @@ export function buildMonthResponse(year: number, month: number, config: AppConfi
   return {
     year, month, from, to, days, totals, lastPushAt,
     syncedAt: snapshot?.fetchedAt ?? null,
-    roundingMinutes: config.report.roundingMinutes,
+    roundingMinutes: roundingMinutesFor(config.report, from),
   };
 }

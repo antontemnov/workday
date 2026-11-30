@@ -61,6 +61,7 @@ workday session-stop <target>          Stop an open session now (live or frozen)
 workday session-delete <target>        Delete a junk session (add --date for past days)
 workday task-delete <KEY>              Delete a ticket's tracked block: sessions + manual adds (add --date for past days)
 workday task-delete <KEY> --stop       Same, open sessions are stopped and deleted too
+workday rounding [on|off|<minutes>]    Round counted time to a block; off = exact minutes
 workday tempo                          Show report (month to date)
 workday tempo --push                   Push to Tempo
 workday month [YYYY-MM]                Month view: day statuses vs Tempo
@@ -123,6 +124,18 @@ branch is tracked. In the tray app both live under Settings → Tracking, with
 projects picked from the Jira catalog. Legacy configs migrate automatically:
 `taskPattern` seeds `projectKeys`, and the old `secrets.json` `Developer`
 field seeds `branchOwners`.
+
+`report.roundingMinutes` is the block counted time goes to Tempo in: a
+ticket's sessions (with its Development time without a description) and any
+entry whose time is nothing but what its timer counted are rounded to the
+nearest block, never under one. Time typed by hand is exact — an entry with
+minutes typed in, and a counted one whose number was then set by hand or in
+Tempo. `0` turns rounding off: everything goes out to the minute. The tray's
+choice is Settings → Timesheets: Off · 5 · 10 · 15 · 30
+(`workday rounding on|off|<minutes>`; `on` is the default 15). A
+change covers its own month and later; the months before it keep the block
+they were sent with (`report.earlier`), so a closed month never stops
+matching Tempo.
 
 `notifications.timesheetReminder` drives the tray's desktop toast: on the last
 working day of the month (per `workDays` + `holidays`), from `notifyHour`

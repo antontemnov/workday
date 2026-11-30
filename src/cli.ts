@@ -15,6 +15,7 @@ import {
   DAEMON_START_POLL_MS,
   MS_PER_MINUTE,
   DEFAULT_MANUAL_ACTIVITY,
+  DEFAULT_ROUNDING_MINUTES,
   JIRA_KEY_PATTERN,
 } from './core/constants.js';
 import { isEmptyDayLog } from './core/janitor.js';
@@ -1795,6 +1796,26 @@ async function handleTimer(args: string[]): Promise<void> {
   console.log(TIMER_USAGE);
 }
 
+// ─── Report rounding ─────────────────────────────────────────────────────
+
+const ROUNDING_USAGE = 'Usage: workday rounding [on|off|<minutes>]   Round counted time (sessions, timers) to a block; off = exact minutes';
+
+async function handleRounding(args: string[]): Promise<void> {
+  const value = args[0];
+  let result: ApiResponse<SettingsResponse>;
+  if (value === undefined) {
+    result = await apiGet<SettingsResponse>('/api/settings');
+  } else {
+    const minutes = value === 'on' ? DEFAULT_ROUNDING_MINUTES : value === 'off' ? 0 : Number(value);
+    if (!Number.isInteger(minutes) || minutes < 0) { console.log(ROUNDING_USAGE); return; }
+    result = await apiPost<SettingsResponse>('/api/settings', { config: { report: { roundingMinutes: minutes } } });
+  }
+  if (!result.ok || !result.data) { console.log(result.error); return; }
+  const block = result.data.config.report.roundingMinutes;
+  console.log(block > 0 ? `Rounding: to ${block} minutes` : 'Rounding: off (exact minutes)');
+  if (value !== undefined) console.log('  Covers this month and later; earlier months stay as they were sent.');
+}
+
 // ─── Calendar ────────────────────────────────────────────────────────────
 
 async function handleCalendar(args: string[]): Promise<void> {
@@ -2157,6 +2178,9 @@ async function main(): Promise<void> {
     case 'activities':
       await handleActivities(args.slice(1));
       break;
+    case 'rounding':
+      await handleRounding(args.slice(1));
+      break;
     case 'tempo':
       await handleTempo(args.slice(1));
       break;
@@ -2257,6 +2281,7 @@ Usage:
   workday jira-in-progress                             My Jira issues in status In Progress
   workday projects [refresh | set <KEY...>]            Show / refresh / set the search-scope projects
   workday activities [refresh | set <VALUE...>]        Show / refresh / scope Tempo activity types
+  workday rounding [on|off|<minutes>]                  Round counted time (sessions, timers) to a block; off = exact minutes
   workday tempo                                        Show report (1st of month → today)
   workday tempo --from DATE --to DATE                  Report for a custom range
   workday tempo --file report.json                     Save report to JSON file

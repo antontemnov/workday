@@ -1,8 +1,9 @@
 import { readDailyLog, computeEffectiveDuration, isAddedEntry } from '../core/daily-log.js';
-import { formatDate, computeWorkingDate } from '../core/config.js';
+import { formatDate, computeWorkingDate, roundingMinutesFor } from '../core/config.js';
+import { findEntryTimer, isCutToTyped } from '../core/timers.js';
 import { ClosedBy } from '../core/types.js';
 import { MS_PER_MINUTE } from '../core/constants.js';
-import type { AppConfig, TaskDayReport, ReportResponse, Session, ManualEntry } from '../core/types.js';
+import type { AppConfig, DailyLog, TaskDayReport, ReportResponse, Session, ManualEntry } from '../core/types.js';
 
 /** Iterate calendar dates from `from` to `to` (inclusive) */
 function* iterateDates(from: string, to: string): Generator<string> {
@@ -22,6 +23,17 @@ function roundToMinutes(seconds: number, minutes: number): number {
   const blockSeconds = minutes * 60;
   const blocks = Math.round(seconds / blockSeconds);
   return Math.max(blocks, 1) * blockSeconds;
+}
+
+/**
+ * The record's time is nothing but what its timer counted. Minutes typed by
+ * hand on top, or a number typed under the count (Tempo's included), make it
+ * typed time — and that is exact.
+ */
+function isCountedEntry(log: DailyLog, entry: ManualEntry): boolean {
+  const timer = findEntryTimer(log, entry.id);
+  if (!timer || timer.creditedMinutes <= 0) return false;
+  return entry.minutes === timer.creditedMinutes && !isCutToTyped(timer);
 }
 
 /** First day of current month as YYYY-MM-DD */
@@ -61,6 +73,10 @@ export function buildReport(from: string, to: string, config: AppConfig): TaskDa
     const log = readDailyLog(date);
     if (!log) continue;
 
+    // Counted time goes out in whole blocks; with rounding off the block is
+    // a minute.
+    const blockMinutes = roundingMinutesFor(config.report, date) || 1;
+
     // Group sessions by task, skip null tasks
     const taskMap = new Map<string, { totalMs: number; count: number }>();
     for (const session of log.sessions) {
@@ -99,22 +115,19 @@ export function buildReport(from: string, to: string, config: AppConfig): TaskDa
     }
 
     for (const [task, { totalMs, count }] of taskMap) {
-      let totalSeconds = Math.round(totalMs / 1000);
-      if (config.report.roundingMinutes > 0) {
-        totalSeconds = roundToMinutes(totalSeconds, config.report.roundingMinutes);
-      }
-      if (totalSeconds <= 0) continue;
-
+      const totalSeconds = roundToMinutes(Math.round(totalMs / 1000), blockMinutes);
       entries.push({ date, task, totalSeconds, sessionCount: count, kind: 'session' });
     }
 
     // Standalone manual entries: each is its own unit (becomes its own worklog).
-    // Exact minutes — user-entered time is precise, so no rounding. Never
-    // collapsed with each other: what the user logged is what ships (SQ-2
-    // cancelled by design).
+    // Typed minutes are exact — what the user logged is what ships; minutes a
+    // timer counted round like tracked time. Never collapsed with each other
+    // (SQ-2 cancelled by design).
     for (const entry of standalone) {
-      const totalSeconds = entry.minutes * 60;
-      if (totalSeconds <= 0) continue;
+      if (entry.minutes <= 0) continue;
+      const totalSeconds = isCountedEntry(log, entry)
+        ? roundToMinutes(entry.minutes * 60, blockMinutes)
+        : entry.minutes * 60;
       entries.push({
         date,
         task: entry.task,

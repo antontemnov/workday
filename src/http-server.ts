@@ -1723,6 +1723,7 @@ export class HttpServer {
           calendar: { enabled: c.calendar.enabled, hidePrivate: c.calendar.hidePrivate },
           browser: c.browser ?? null,
           timer: { desktopWidget: c.timer.desktopWidget, suggested: { ...c.timer.suggested } },
+          report: { roundingMinutes: c.report.roundingMinutes },
         },
         secretsMeta: { jiraConfigured, tempoConfigured, calendarConfigured },
         daemonVersion: this.deps.getVersion(),
@@ -1740,7 +1741,7 @@ export class HttpServer {
     };
 
     if (patch.config) {
-      const forbidden = ['apiPort', 'session', 'report', 'workDays', 'holidays', 'genericBranches'];
+      const forbidden = ['apiPort', 'session', 'workDays', 'holidays', 'genericBranches'];
       for (const f of forbidden) {
         if (f in patch.config) {
           return { ok: false, error: `Field "${f}" cannot be changed via API` };

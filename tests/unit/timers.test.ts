@@ -50,6 +50,7 @@ import { cutDayAt, isEmptyCut } from '../../src/core/month-lock.js';
 import { deleteTaskOnDate } from '../../src/core/day-edit.js';
 import { SessionTracker } from '../../src/core/session-tracker.js';
 import { buildReport } from '../../src/push/report-builder.js';
+import { mergeReportConfig, roundingMinutesFor } from '../../src/core/config.js';
 import { DayStatus, SensitivityLevel, TimerState, type AppConfig, type DailyLog, type ManualEntry, type Timer } from '../../src/core/types.js';
 
 let passed = 0;
@@ -725,6 +726,151 @@ test('a record a timer has only begun to feed is not reported as a block', () =>
   const report = buildReport('2026-06-12', '2026-06-12', config);
   assert.equal(report.length, 1);
   assert.equal(report[0].totalSeconds, 15 * 60, 'a real minute still rounds to a block, as before');
+});
+
+console.log('\nReport — counted time rounds, typed time is exact');
+
+// A described record whose whole time is `minutes` its timer counted.
+const countedEntry = (log: DailyLog, id: string, minutes: number): ManualEntry => {
+  const entry: ManualEntry = { id, task: 'ATL-9', minutes: 0, description: 'code review', activity: 'CodeReview', createdAt: `${log.date}T09:00:00.000Z` };
+  (log.manualEntries ??= []).push(entry);
+  const timer = startEntryTimer(log, id, `${log.date}T09:00:00.000Z`).timer;
+  pauseTimer(log, timer, new Date(Date.parse(`${log.date}T09:00:00.000Z`) + minutes * MINUTE).toISOString());
+  assert.equal(entry.minutes, minutes);
+  return entry;
+};
+const reportedSeconds = (log: DailyLog, cfg: AppConfig = config): number[] => {
+  writeDailyLog(log);
+  return buildReport(log.date, log.date, cfg).map(line => line.totalSeconds);
+};
+
+test('a record its timer counted is reported in whole blocks', () => {
+  const short = makeLog('2026-07-01');
+  countedEntry(short, 'c1', 22);
+  assert.deepEqual(reportedSeconds(short), [15 * 60]);
+
+  const long = makeLog('2026-07-02');
+  countedEntry(long, 'c2', 23);
+  assert.deepEqual(reportedSeconds(long), [30 * 60]);
+
+  const tiny = makeLog('2026-07-03');
+  countedEntry(tiny, 'c3', 2);
+  assert.deepEqual(reportedSeconds(tiny), [15 * 60], 'never under one block');
+});
+
+test('typed time without a timer stays exact', () => {
+  const log = makeLog('2026-07-04');
+  described(log, 'ATL-9', 22);
+  assert.deepEqual(reportedSeconds(log), [22 * 60]);
+});
+
+test('a record with minutes typed by hand is exact, what the timer counted on top included', () => {
+  const log = makeLog('2026-07-05');
+  const entry = described(log, 'ATL-9', 10);
+  const timer = startEntryTimer(log, entry.id, '2026-07-05T09:00:00.000Z').timer;
+  pauseTimer(log, timer, '2026-07-05T09:12:00.000Z');
+  assert.equal(entry.minutes, 22);
+  assert.deepEqual(reportedSeconds(log), [22 * 60]);
+});
+
+test('a number typed over the count is exact and stays so', () => {
+  const log = makeLog('2026-07-06');
+  const entry = countedEntry(log, 'c4', 22);
+  editManualEntry(log, entry.id, { minutes: 25 }, config);
+  assert.deepEqual(reportedSeconds(log), [25 * 60]);
+
+  const timer = startEntryTimer(log, entry.id, '2026-07-06T11:00:00.000Z').timer;
+  pauseTimer(log, timer, '2026-07-06T11:04:00.000Z');
+  assert.equal(entry.minutes, 29);
+  assert.deepEqual(reportedSeconds(log), [29 * 60], 'the typed minutes are still in it');
+});
+
+test('a number typed under the count is exact until the timer counts on', () => {
+  const log = makeLog('2026-07-13');
+  const entry = countedEntry(log, 'c9', 22);
+  editManualEntry(log, entry.id, { minutes: 20 }, config);
+  assert.equal(handMinutes(log, entry), 0);
+  assert.deepEqual(reportedSeconds(log), [20 * 60]);
+
+  editManualEntry(log, entry.id, { description: 'review, round two' }, config);
+  assert.deepEqual(reportedSeconds(log), [20 * 60], 'an edit that leaves the number alone keeps it');
+
+  const timer = startEntryTimer(log, entry.id, '2026-07-13T11:00:00.000Z').timer;
+  pauseTimer(log, timer, '2026-07-13T11:04:00.000Z');
+  assert.equal(entry.minutes, 24);
+  assert.deepEqual(reportedSeconds(log), [30 * 60], 'counted on — counted time again');
+});
+
+test('a number taken from Tempo is not rounded back', () => {
+  const under = makeLog('2026-07-07');
+  const cut = countedEntry(under, 'c5', 22);
+  overwriteEntryFromTempo(under, cut.id, { minutes: 20, description: 'code review', activity: 'CodeReview' });
+  assert.deepEqual(reportedSeconds(under), [20 * 60]);
+
+  const over = makeLog('2026-07-14');
+  const grown = countedEntry(over, 'c10', 22);
+  overwriteEntryFromTempo(over, grown.id, { minutes: 25, description: 'code review', activity: 'CodeReview' });
+  assert.deepEqual(reportedSeconds(over), [25 * 60]);
+});
+
+test('an edit that only renames a counted record leaves it rounding', () => {
+  const log = makeLog('2026-07-08');
+  const entry = countedEntry(log, 'c6', 22);
+  editManualEntry(log, entry.id, { description: 'review' }, config);
+  assert.deepEqual(reportedSeconds(log), [15 * 60]);
+});
+
+test('a timer bound with a typed number is exact; bound as counted it rounds', () => {
+  const bound = (date: string, minutes?: number): number[] => {
+    const log = makeLog(date);
+    const timer = newTimer(log, '', `${date}T10:00:00.000Z`).timer;
+    pauseTimer(log, timer, `${date}T10:22:00.000Z`);
+    bindTimer(log, timer.id, { task: 'ATL-9', activity: 'Meeting', description: 'sync', ...(minutes !== undefined ? { minutes } : {}) }, config);
+    return reportedSeconds(log);
+  };
+  assert.deepEqual(bound('2026-07-09', 20), [20 * 60], 'typed under the count');
+  assert.deepEqual(bound('2026-07-15', 25), [25 * 60], 'typed over the count');
+  assert.deepEqual(bound('2026-07-10'), [15 * 60], 'as counted');
+});
+
+test('rounding off: counted time goes out to the minute', () => {
+  const exact = { ...config, report: { roundingMinutes: 0 } } as AppConfig;
+  const log = makeLog('2026-07-11');
+  countedEntry(log, 'c7', 22);
+  bare(log, 'ATL-8', 7);
+  assert.deepEqual(reportedSeconds(log, exact).sort((a, b) => a - b), [7 * 60, 22 * 60]);
+});
+
+test('a five-minute block: counted time goes to the nearest five, typed time is left alone', () => {
+  const five = { ...config, report: { roundingMinutes: 5 } } as AppConfig;
+  const log = makeLog('2026-07-16');
+  countedEntry(log, 'c11', 22);
+  bare(log, 'ATL-8', 37);
+  described(log, 'ATL-7', 33);
+  assert.deepEqual(reportedSeconds(log, five).sort((a, b) => a - b), [20 * 60, 33 * 60, 35 * 60]);
+});
+
+test('a new block covers its month and later, earlier months keep theirs', () => {
+  const off = mergeReportConfig({ roundingMinutes: 15 }, { roundingMinutes: 0 }, '2026-08');
+  assert.deepEqual(off, { roundingMinutes: 0, earlier: [{ before: '2026-08', roundingMinutes: 15 }] });
+  assert.equal(roundingMinutesFor(off, '2026-07-31'), 15);
+  assert.equal(roundingMinutesFor(off, '2026-08-01'), 0);
+
+  const again = mergeReportConfig(off, { roundingMinutes: 15 }, '2026-08');
+  assert.deepEqual(again.earlier, off.earlier, 'a second change in the month adds nothing');
+  assert.equal(roundingMinutesFor(again, '2026-08-15'), 15);
+
+  const later = mergeReportConfig(off, { roundingMinutes: 30 }, '2026-10');
+  assert.equal(roundingMinutesFor(later, '2026-07-10'), 15);
+  assert.equal(roundingMinutesFor(later, '2026-09-10'), 0);
+  assert.equal(roundingMinutesFor(later, '2026-10-01'), 30);
+
+  assert.equal(mergeReportConfig(off, { roundingMinutes: 0 }, '2026-12'), off, 'the same block changes nothing');
+  assert.equal(mergeReportConfig(off, undefined, '2026-12'), off);
+
+  const kept = makeLog('2026-07-12');
+  countedEntry(kept, 'c8', 22);
+  assert.deepEqual(reportedSeconds(kept, { ...config, report: off } as AppConfig), [15 * 60], 'a month before the switch still rounds');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

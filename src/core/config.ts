@@ -2,9 +2,9 @@ import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from '
 import { join, dirname, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { ActivityScopeConfig, AppConfig, CalendarConfig, NotificationsConfig, Secrets, SensitivityConfig, SearchConfig, ProjectRef, SuggestedTimerConfig, TimerConfig, TimesheetReminderConfig, TrackingConfig } from './types.js';
+import type { ActivityScopeConfig, AppConfig, CalendarConfig, NotificationsConfig, ReportConfig, Secrets, SensitivityConfig, SearchConfig, ProjectRef, SuggestedTimerConfig, TimerConfig, TimesheetReminderConfig, TrackingConfig } from './types.js';
 import { SensitivityLevel } from './types.js';
-import { CONFIG_FILE_NAME, SECRETS_FILE_NAME, DATA_DIR_NAME, DEFAULT_API_PORT, DEFAULT_IDLE_CLOSE_HOURS, DEFAULT_NOTIFY_HOUR, DEFAULT_SENSITIVITY, SENSITIVITY_TIMEOUTS, TMP_EXTENSION } from './constants.js';
+import { CONFIG_FILE_NAME, SECRETS_FILE_NAME, DATA_DIR_NAME, DEFAULT_API_PORT, DEFAULT_IDLE_CLOSE_HOURS, DEFAULT_NOTIFY_HOUR, DEFAULT_ROUNDING_MINUTES, DEFAULT_SENSITIVITY, SENSITIVITY_TIMEOUTS, TMP_EXTENSION } from './constants.js';
 
 /** Find the directory containing this package's package.json */
 function findPackageRoot(): string {
@@ -98,6 +98,8 @@ export function validateConfig(config: AppConfig): void {
     || typeof suggested.meeting !== 'boolean' || typeof suggested.review !== 'boolean') {
     throw new Error('config.json: timer.suggested.meeting and timer.suggested.review must be booleans');
   }
+
+  validateReportConfig(config.report);
 
   if (config.browser !== undefined && config.browser !== null && typeof config.browser !== 'string') {
     throw new Error('config.json: browser must be a string path or null');
@@ -322,8 +324,15 @@ export function loadConfig(): AppConfig {
 
   const timer = mergeTimerConfig(undefined, raw.timer as TimerConfigPatch | undefined);
 
+  const rawReport = (raw.report ?? {}) as Partial<ReportConfig>;
+  const report: ReportConfig = {
+    ...rawReport,
+    roundingMinutes: rawReport.roundingMinutes ?? DEFAULT_ROUNDING_MINUTES,
+  };
+
   const config = {
     ...raw,
+    report,
     boundaryHour: raw.boundaryHour ?? 4,
     apiPort: raw.apiPort ?? DEFAULT_API_PORT,
     timezone: raw.timezone ?? systemTimezone,
@@ -358,7 +367,7 @@ export function buildConfigTemplate(): Record<string, unknown> {
       dayBoundaryCheckSeconds: 60,
       reflogCount: 20,
     },
-    report: { roundingMinutes: 15 },
+    report: { roundingMinutes: DEFAULT_ROUNDING_MINUTES },
     workDays: [1, 2, 3, 4, 5],
     holidays: [],
   };
@@ -462,9 +471,63 @@ export function buildPatchedConfig(current: AppConfig, patch: Partial<AppConfig>
       hidePrivate: patch.calendar?.hidePrivate ?? current.calendar.hidePrivate,
     },
     timer: mergeTimerConfig(current.timer, patch.timer),
+    report: mergeReportConfig(current.report, patch.report, currentReportMonth(current)),
   };
   validateConfig(merged);
   return merged;
+}
+
+// ─── Report rounding ─────────────────────────────────────────────────────
+
+function isRoundingBlock(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function validateReportConfig(report: ReportConfig | undefined): void {
+  if (!report || typeof report !== 'object' || !isRoundingBlock(report.roundingMinutes)) {
+    throw new Error('config.json: report.roundingMinutes must be an integer >= 0 (0 = no rounding)');
+  }
+  const earlier: unknown = report.earlier;
+  if (earlier === undefined) return;
+  const valid = Array.isArray(earlier) && earlier.every(p => !!p && typeof p === 'object'
+    && /^\d{4}-\d{2}$/.test(String((p as { before?: unknown }).before))
+    && isRoundingBlock((p as { roundingMinutes?: unknown }).roundingMinutes));
+  if (!valid) {
+    throw new Error('config.json: report.earlier must list { before: "YYYY-MM", roundingMinutes }');
+  }
+}
+
+/** The month (YYYY-MM) a change of the rounding block starts with. */
+export function currentReportMonth(config: Pick<AppConfig, 'boundaryHour' | 'timezone'>): string {
+  return computeWorkingDate(Date.now(), config.boundaryHour, config.timezone).slice(0, 7);
+}
+
+/**
+ * Report settings with a patch laid over them. A new block covers `month`
+ * and later — the months before it keep the block they were sent with, or a
+ * closed month would stop matching what Tempo holds.
+ */
+export function mergeReportConfig(
+  current: ReportConfig,
+  patch: { readonly roundingMinutes?: number } | undefined,
+  month: string,
+): ReportConfig {
+  const next = patch?.roundingMinutes;
+  if (next === undefined || next === current.roundingMinutes) return current;
+  const earlier = current.earlier ?? [];
+  const last = earlier[earlier.length - 1];
+  // A second change within the same month: the earlier months are kept already.
+  const kept = last && last.before >= month
+    ? earlier
+    : [...earlier, { before: month, roundingMinutes: current.roundingMinutes }];
+  return { roundingMinutes: next, earlier: kept };
+}
+
+/** The rounding block the day `date` (YYYY-MM-DD) is reported with. */
+export function roundingMinutesFor(report: ReportConfig, date: string): number {
+  const month = date.slice(0, 7);
+  const period = (report.earlier ?? []).find(p => month < p.before);
+  return period ? period.roundingMinutes : report.roundingMinutes;
 }
 
 // A patch names only what it changes; a config written before a setting

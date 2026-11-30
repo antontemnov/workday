@@ -158,7 +158,7 @@ interface Entry { id: string; task: string; minutes: number; activity: string; d
 interface Timers { date: string; counting: string; timers: TimerRow[]; timerId?: string | null; entry?: Entry }
 interface Taken extends Timers { day: Day }
 interface Today { manualEntries: Entry[] }
-interface Settings { config: { timer: { desktopWidget: boolean; suggested: { meeting: boolean; review: boolean } } } }
+interface Settings { config: { timer: { desktopWidget: boolean; suggested: { meeting: boolean; review: boolean } }; report: { roundingMinutes: number } } }
 interface StoredDay { manualEntries: { id: string; minutes: number; sourceRef?: string }[] }
 
 async function api<T>(path: string, body?: unknown): Promise<ApiResult<T>> {
@@ -324,6 +324,23 @@ try {
     assert.equal(saved.ok, true, saved.error);
     assert.deepEqual(saved.data!.config.timer, { desktopWidget: true, suggested: { meeting: true, review: true } });
     assert.equal((await row('ATL-2'))?.suggestedTimer, true);
+  });
+  await check('the rounding block is a setting: it changes at once, the month answers with it, the months before keep theirs', async () => {
+    const off = await api<Settings>('/api/settings', { config: { report: { roundingMinutes: 0 } } });
+    assert.equal(off.ok, true, off.error);
+    assert.equal(off.data!.config.report.roundingMinutes, 0);
+    assert.deepEqual(off.data!.config.timer, { desktopWidget: true, suggested: { meeting: true, review: true } });
+    assert.equal((await api<{ roundingMinutes: number }>('/api/month')).data!.roundingMinutes, 0);
+    const stored = (JSON.parse(readFileSync(join(TEST_HOME, 'config.json'), 'utf-8')) as
+      { report: { roundingMinutes: number; earlier?: { before: string; roundingMinutes: number }[] } }).report;
+    assert.equal(stored.roundingMinutes, 0);
+    assert.deepEqual(stored.earlier, [{ before: DAY.slice(0, 7), roundingMinutes: 15 }]);
+
+    const refused = await api<Settings>('/api/settings', { config: { report: { roundingMinutes: -1 } } });
+    assert.equal(refused.ok, false);
+    const on = await api<Settings>('/api/settings', { config: { report: { roundingMinutes: 15 } } });
+    assert.equal(on.data!.config.report.roundingMinutes, 15);
+    assert.equal((await api<{ roundingMinutes: number }>('/api/month')).data!.roundingMinutes, 15);
   });
 
   await checkout(OWN_BRANCH);

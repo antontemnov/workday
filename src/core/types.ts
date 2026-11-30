@@ -139,8 +139,19 @@ export interface SessionConfig {
   readonly idleCloseHours: number;
 }
 
+// A stretch of months that keeps the block it was reported with.
+export interface RoundingPeriod {
+  readonly before: string;          // YYYY-MM, exclusive
+  readonly roundingMinutes: number;
+}
+
 export interface ReportConfig {
-  readonly roundingMinutes: number; // 15 = quarter-hour, 30 = half-hour
+  // Counted time (sessions, timers) goes out in blocks of this many minutes:
+  // 15 = quarter-hour, 30 = half-hour, 0 = no rounding (whole minutes).
+  readonly roundingMinutes: number;
+  // A change of the block covers its own month and later; the months before
+  // it stay as they were sent. Oldest first.
+  readonly earlier?: readonly RoundingPeriod[];
 }
 
 export interface Secrets {
@@ -1359,6 +1370,7 @@ export interface SettingsConfigSubset {
   readonly calendar: CalendarConfig;
   readonly browser: string | null;
   readonly timer: TimerConfig;
+  readonly report: { readonly roundingMinutes: number };
 }
 
 export interface SettingsResponse {

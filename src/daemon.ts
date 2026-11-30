@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdirSync } from '
 import { spawn } from 'node:child_process';
 import { join, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, loadSecrets, getDataDir, computeWorkingDate, writeConfig, ensureConfigFiles, mergeTimerConfig } from './core/config.js';
+import { loadConfig, loadSecrets, getDataDir, computeWorkingDate, writeConfig, ensureConfigFiles, mergeTimerConfig, mergeReportConfig, currentReportMonth } from './core/config.js';
 import { readDailyLog, writeDailyLog, collapseAddedEntries } from './core/daily-log.js';
 import { cutDayAt, isEmptyCut, monthDates, type DayCut } from './core/month-lock.js';
 import { runStartupJanitor } from './core/janitor.js';
@@ -22,7 +22,7 @@ import { NotificationCenter } from './core/notification-center.js';
 import { HttpServer } from './http-server.js';
 import type { HttpServerDeps } from './http-server.js';
 import { StatusRenderer } from './core/status-renderer.js';
-import type { ActivityScopeConfig, AppConfig, CalendarConfig, ManualEntry, PollResult, Secrets, SearchConfig, TimerConfig, TrackingConfig, UpdateCheckResponse, UpdateApplyResponse } from './core/types.js';
+import type { ActivityScopeConfig, AppConfig, CalendarConfig, ManualEntry, PollResult, ReportConfig, Secrets, SearchConfig, TimerConfig, TrackingConfig, UpdateCheckResponse, UpdateApplyResponse } from './core/types.js';
 import { ClosedBy } from './core/types.js';
 import {
   PID_FILE_NAME,
@@ -209,6 +209,13 @@ export class Daemon {
   }
 
   private applyConfigUpdateBody(patch: Partial<AppConfig>): void {
+    // report — read live by every report. First, so the month the new block
+    // starts with is the one buildPatchedConfig saw.
+    if (patch.report) {
+      (this.config as { report: ReportConfig }).report =
+        mergeReportConfig(this.config.report, patch.report, currentReportMonth(this.config));
+    }
+
     // repos
     if (patch.repos && !arraysEqual(patch.repos, this.config.repos)) {
       const added = patch.repos.filter(r => !this.config.repos.includes(r));
