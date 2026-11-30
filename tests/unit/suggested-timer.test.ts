@@ -772,5 +772,41 @@ await test('a daemon without suggested timers: the rows are hidden, the widget s
   assert.deepEqual(timerPatches(rig), [{ desktopWidget: false }]);
 });
 
+await test('the rounding block is picked from Off · 5 · 10 · 15 · 30 and only a new one is sent', async () => {
+  const rig = settingsView({ desktopWidget: true });
+  const withReport = (roundingMinutes: number): void => {
+    rig.view.settings = { ...rig.view.settings!, config: { ...rig.view.settings!.config, report: { roundingMinutes } } };
+  };
+  withReport(15);
+  assert.equal(rig.view.roundingRowVisible, true);
+  assert.deepEqual(rig.view.roundingOptions, [0, 5, 10, 15, 30]);
+  assert.deepEqual(rig.view.roundingOptions.map(m => rig.view.roundingLabel(m)), ['Off', '5', '10', '15', '30']);
+  assert.equal(rig.view.isRoundingActive(15), true);
+
+  rig.view.selectRounding(15);
+  rig.view.selectRounding(5);
+  assert.equal(rig.view.isRoundingActive(5), true, 'the pick shows at once');
+  await settle();
+  withReport(5);
+  rig.view.selectRounding(0);
+  await settle();
+  assert.deepEqual(rig.saved.map(patch => patch.config?.report), [{ roundingMinutes: 5 }, { roundingMinutes: 0 }]);
+});
+
+await test('a block set by hand in the config joins the choice', () => {
+  const rig = settingsView({ desktopWidget: true });
+  rig.view.settings = { ...rig.view.settings!, config: { ...rig.view.settings!.config, report: { roundingMinutes: 20 } } };
+  assert.deepEqual(rig.view.roundingOptions, [0, 5, 10, 15, 20, 30]);
+  assert.equal(rig.view.isRoundingActive(20), true);
+});
+
+await test('a daemon without the rounding setting: the row is hidden and a pick does nothing', async () => {
+  const rig = settingsView({ desktopWidget: true });
+  assert.equal(rig.view.roundingRowVisible, false);
+  rig.view.selectRounding(5);
+  await settle();
+  assert.equal(rig.saved.length, 0);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -46,6 +46,7 @@ const REORDER_DELAY_MS = 260;
 const REORDER_FLIGHT_MS = 440;
 // Sheet seek: the flash holds its hue a beat past the 1.6s fade.
 const SEEK_FADE_MS = 1700;
+const NO_REPORTED: ReadonlyMap<string, number> = new Map<string, number>();
 
 // Live rows inside a block: the one accruing first, then the held one, then
 // the frozen ones.
@@ -203,6 +204,9 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
   @Input() locked = false;
   @Input() date = '';
   @Input() roundingMinutes = 0;
+  // Sheet: entry id → the minutes Tempo gets for it (the daemon's number —
+  // what a timer counted goes out in whole blocks).
+  @Input() reported: ReadonlyMap<string, number> = NO_REPORTED;
   @Input() conflicts: readonly EntryConflict[] = [];
   // Worklogs Tempo refused on the last push — their ticket says why.
   @Input() refusals: readonly PushFailure[] = [];
@@ -408,7 +412,7 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
     if (changes['entries'] || changes['closedSessions']) {
       this.reconcileTrackedDeletes();
       this.recomputeLive();
-    } else if (changes['timers']) {
+    } else if (changes['timers'] || changes['reported']) {
       this.recomputeLive();
     }
     // The action is over and nothing landed — the add failed; let it go.
@@ -703,7 +707,7 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
         (sum, e) => sum + (this.isGoneLocally(e.id) ? 0 : this.displayMinutes(e)), 0)
         + (heldBare ? heldMinutes : 0);
       const namedMinutes = b.named.reduce(
-        (sum, e) => sum + (this.isGoneLocally(e.id) ? 0 : this.displayMinutes(e)), 0)
+        (sum, e) => sum + (this.isGoneLocally(e.id) ? 0 : this.rowMinutes(e)), 0)
         + (heldBare ? 0 : heldMinutes);
       const foreignMs = b.foreign.reduce((sum, f) => sum + f.seconds * 1000, 0);
       const at = [
@@ -713,8 +717,8 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
         ...b.named.map(e => e.createdAt),
         ...(heldRow ? [this.pendingAt] : []),
       ].sort().pop() ?? '';
-      // Sheet Σ = what Tempo gets: the tracked aggregate rounded, entries and
-      // foreign worklogs exact.
+      // Sheet Σ = what Tempo gets: the tracked aggregate rounded, entries as
+      // the daemon reports them, foreign worklogs exact.
       const trackedAlive = b.live.length > 0
         || b.sessions.some(s => !this.sesGone(s.id))
         || b.folded.some(e => !this.isGoneLocally(e.id))
@@ -900,12 +904,20 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
   // ─── Sheet ───────────────────────────────────────────────────────────────
 
   // Tracked time lands in Tempo rounded to the block — the nearest one, never
-  // under one while there is tracked time at all (the daemon's rule).
+  // under one while there is tracked time at all (the daemon's rule). With
+  // rounding off the block is a minute.
   private roundTracked(ms: number, hasTracked: boolean): number {
     if (!hasTracked) return 0;
-    if (this.roundingMinutes <= 0) return ms;
-    const blockSeconds = this.roundingMinutes * 60;
+    const blockSeconds = (this.roundingMinutes > 0 ? this.roundingMinutes : 1) * 60;
     return Math.max(Math.round(Math.round(ms / 1000) / blockSeconds), 1) * blockSeconds * 1000;
+  }
+
+  // A record's time as its row prints it. On the sheet that is what Tempo
+  // gets; a number typed here is exact and shows as typed at once.
+  rowMinutes(e: ManualEntry): number {
+    const shown = this.displayMinutes(e);
+    if (!this.sheet || this.isFresh(e) || this.pending.get(e.id)?.minutes !== undefined) return shown;
+    return this.reported.get(e.id) ?? shown;
   }
 
   // The day's Σ as the card shows it: a ticket in its undo window is gone.
@@ -1005,7 +1017,7 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
     }
     const onlyHere = c.kind === ConflictKind.Deleted;
     const lit = (field: ConflictField): boolean => onlyHere || c.fields.includes(field);
-    const mine = { task: e.task, date: this.date, seconds: this.displayMinutes(e) * 60, description: this.displayDescription(e), activity: this.displayActivity(e) };
+    const mine = { task: e.task, date: this.date, seconds: this.rowMinutes(e) * 60, description: this.displayDescription(e), activity: this.displayActivity(e) };
     const x = side === 'tempo' && tempo ? tempo : mine;
     return {
       gone: false,
@@ -1487,10 +1499,11 @@ export class LoggedPanelComponent implements OnChanges, OnDestroy {
     this.draftTask = null;
     if (this.sheet) this.openTasks.add(e.task);
     this.editingId = e.id;
-    this.editMinutes = this.displayMinutes(e);
-    // Under a timer the record's time moves on while the form is open: the
-    // number is "changed" only against what the form showed when it opened.
-    this.editBaseMinutes = this.timerOf(e) !== null ? this.editMinutes : null;
+    this.editMinutes = this.rowMinutes(e);
+    // Under a timer the record's time moves on while the form is open, and a
+    // rounded one shows another number than the record holds: the number is
+    // "changed" only against what the form showed when it opened.
+    this.editBaseMinutes = this.timerOf(e) !== null || this.editMinutes !== this.displayMinutes(e) ? this.editMinutes : null;
     this.editActivity = this.displayActivity(e);
     this.editPinnedActivity = this.editActivity;
     this.editDescription = this.displayDescription(e);

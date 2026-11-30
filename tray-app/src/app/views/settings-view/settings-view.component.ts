@@ -4,9 +4,12 @@ import { FormsModule } from '@angular/forms';
 import { WorkdayApiService } from '../../services/workday-api.service';
 import { RepoPickerService } from '../../services/repo-picker.service';
 import {
-  ActivityType, BrowserInfo, CalendarFeedStatus, MutedSuggestionSeries, ProjectRef, SensitivityLevel,
+  ActivityType, BrowserInfo, CalendarFeedStatus, MutedSuggestionSeries, ProjectRef, ReportSettings, SensitivityLevel,
   SettingsConfigPatch, SettingsConfigSubset, SettingsResponse, SuggestedTimerSettings, TimerSettingsPatch, TrackingConfig,
 } from '../../models/workday.models';
+
+// Timesheet rounding blocks on offer, in minutes; 0 = off.
+const ROUNDING_BLOCKS: readonly number[] = [0, 5, 10, 15, 30];
 
 type IndicatorState = 'idle' | 'saving' | 'saved' | 'error';
 type UpdateState = 'idle' | 'checking' | 'available' | 'applying' | 'restarting' | 'done' | 'error';
@@ -600,6 +603,36 @@ export class SettingsViewComponent implements OnInit, OnChanges, OnDestroy {
   private saveTimer(patch: TimerSettingsPatch): void {
     this.applyLocal(c => (c.timer ? { ...c, timer: mergeTimerPatch(c.timer, patch) } : c));
     this.queue({ timer: patch }, 'immediate');
+  }
+
+  // ─── Timesheets ─────────────────────────────────────────────────────────
+
+  // Hidden on daemons < 0.57.0.
+  get roundingRowVisible(): boolean {
+    return this.settings?.config.report !== undefined;
+  }
+
+  // The blocks on offer, 0 = off. A block set by hand in config.json joins
+  // them, so the row always shows what is in effect.
+  get roundingOptions(): readonly number[] {
+    const current = this.settings?.config.report?.roundingMinutes;
+    if (current === undefined || ROUNDING_BLOCKS.includes(current)) return ROUNDING_BLOCKS;
+    return [...ROUNDING_BLOCKS, current].sort((a, b) => a - b);
+  }
+
+  roundingLabel(minutes: number): string {
+    return minutes > 0 ? String(minutes) : 'Off';
+  }
+
+  isRoundingActive(minutes: number): boolean {
+    return this.settings?.config.report?.roundingMinutes === minutes;
+  }
+
+  selectRounding(minutes: number): void {
+    if (!this.settings?.config.report || this.isRoundingActive(minutes)) return;
+    const report: ReportSettings = { roundingMinutes: minutes };
+    this.applyLocal(c => ({ ...c, report }));
+    this.queue({ report }, 'immediate');
   }
 
   // ─── Browser for links ("Open in browser" menu items) ───────────────────

@@ -91,7 +91,8 @@ function session(id: string, task: string | null, minutes: number): SessionDetai
 interface Harness {
   comp: InstanceType<typeof LoggedPanelComponent>;
   set: (over: { entries?: readonly ManualEntry[]; sessions?: readonly SessionDetail[]; conflicts?: readonly EntryConflict[];
-                refusals?: readonly PushFailure[]; foreign?: readonly MonthDayTask[] }) => void;
+                refusals?: readonly PushFailure[]; foreign?: readonly MonthDayTask[];
+                reported?: ReadonlyMap<string, number> }) => void;
   resolved: { entryId: string; side: string }[];
   totals: number[];
 }
@@ -114,6 +115,7 @@ function makePanel(sheet = true): Harness {
     if (over.conflicts) { comp.conflicts = over.conflicts; changes['conflicts'] = change(over.conflicts); }
     if (over.refusals) { comp.refusals = over.refusals; changes['refusals'] = change(over.refusals); }
     if (over.foreign) { comp.foreign = over.foreign; changes['foreign'] = change(over.foreign); }
+    if (over.reported) { comp.reported = over.reported; changes['reported'] = change(over.reported); }
     comp.ngOnChanges(changes as never);
   };
   return { comp, set, resolved, totals };
@@ -136,6 +138,63 @@ test('Σ = tracked rounded to the block + entries exact', () => {
   h.set({ entries: [added('m1', 'ATL-8624', 5), entry('e1', 'ATL-8624', 150, 'Development', 'Idempotency keys')], sessions: [session('s1', 'ATL-8624', 56)] });
   // 56m + 5m = 61m → 60m; + 150m
   assert.equal(blockOf(h, 'ATL-8624')!.totalMs, 210 * MIN);
+});
+
+test('an entry counts as the daemon reports it: what a timer counted is rounded', () => {
+  const h = makePanel();
+  const review = entry('e1', 'ATL-9301', 22, 'CodeReview', 'code review');
+  h.set({ entries: [review, entry('e2', 'ATL-7001', 20)], reported: new Map([['e1', 15], ['e2', 20]]) });
+  assert.equal(h.comp.rowMinutes(review), 15);
+  assert.equal(blockOf(h, 'ATL-9301')!.totalMs, 15 * MIN);
+  assert.equal(blockOf(h, 'ATL-7001')!.totalMs, 20 * MIN);
+  assert.equal(h.totals.at(-1), 35 * MIN);
+});
+
+test('a later report moves the card without new entries', () => {
+  const h = makePanel();
+  h.set({ entries: [entry('e1', 'ATL-9301', 22)] });
+  assert.equal(h.totals.at(-1), 22 * MIN, 'a daemon that reports nothing: the entry as it is');
+  h.set({ reported: new Map([['e1', 15]]) });
+  assert.equal(blockOf(h, 'ATL-9301')!.totalMs, 15 * MIN);
+  assert.equal(h.totals.at(-1), 15 * MIN);
+});
+
+test('the form opens on the printed number; saved untouched it sends no minutes, typed it is exact at once', () => {
+  const h = makePanel();
+  const review = entry('e1', 'ATL-9301', 22, 'CodeReview', 'code review');
+  const patches: { id: string; patch: { minutes?: number; description?: string } }[] = [];
+  h.comp.patchCommitted.subscribe((p: { id: string; patch: { minutes?: number; description?: string } }) => patches.push(p));
+  h.set({ entries: [review], reported: new Map([['e1', 15]]) });
+
+  h.comp.onRowDblClick(review);
+  assert.equal(h.comp.editMinutes, 15);
+  h.comp.editDescription = 'review, round two';
+  h.comp.saveForm(review);
+  assert.deepEqual(patches.at(-1)?.patch, { description: 'review, round two' });
+  assert.equal(h.comp.rowMinutes(review), 15);
+
+  h.comp.onRowDblClick(review);
+  h.comp.editMinutes = 20;
+  h.comp.saveForm(review);
+  assert.equal(patches.at(-1)?.patch.minutes, 20);
+  assert.equal(h.comp.rowMinutes(review), 20, 'the typed number shows as typed, ahead of the daemon');
+  assert.equal(blockOf(h, 'ATL-9301')!.totalMs, 20 * MIN);
+});
+
+test('a five-minute block: tracked time counts to the nearest five', () => {
+  const h = makePanel();
+  h.comp.roundingMinutes = 5;
+  h.set({ sessions: [session('s1', 'ATL-8624', 57), session('s2', 'ATL-8657', 58)] });
+  assert.equal(blockOf(h, 'ATL-8624')!.totalMs, 55 * MIN);
+  assert.equal(blockOf(h, 'ATL-8657')!.totalMs, 60 * MIN);
+});
+
+test('rounding off: tracked time counts to the minute', () => {
+  const h = makePanel();
+  h.comp.roundingMinutes = 0;
+  const s = session('s1', 'ATL-8624', 56);
+  h.set({ sessions: [{ ...s, effectiveDurationMs: 56 * MIN + 40_000 }] });
+  assert.equal(blockOf(h, 'ATL-8624')!.totalMs, 57 * MIN);
 });
 
 test('the day view keeps raw sums', () => {

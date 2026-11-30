@@ -125,6 +125,7 @@ export class MockWorkdayApiService extends WorkdayApiService {
   private mockCalendar = { enabled: true, hidePrivate: false };
   private mockBrowser: string | null = null;
   private mockDesktopWidget: boolean = true;
+  private mockRoundingMinutes: number = 15;
   // Off like the daemon's default; ?suggested=1 starts with both switched on.
   private mockSuggestedTimers: SuggestedTimerSettings = typeof location !== 'undefined' && location.search.includes('suggested=1')
     ? { meeting: true, review: true }
@@ -1353,6 +1354,7 @@ export class MockWorkdayApiService extends WorkdayApiService {
           calendar: { ...this.mockCalendar },
           browser: this.mockBrowser,
           timer: { desktopWidget: this.mockDesktopWidget, suggested: { ...this.mockSuggestedTimers } },
+          report: { roundingMinutes: this.mockRoundingMinutes },
         },
         secretsMeta: {
           jiraConfigured: this.mockJiraConfigured,
@@ -1389,6 +1391,7 @@ export class MockWorkdayApiService extends WorkdayApiService {
         this.mockDesktopWidget = patch.config.timer.desktopWidget ?? this.mockDesktopWidget;
         this.mockSuggestedTimers = { ...this.mockSuggestedTimers, ...patch.config.timer.suggested };
       }
+      if (patch.config.report) this.mockRoundingMinutes = patch.config.report.roundingMinutes;
     }
     if (patch.secrets) {
       if (patch.secrets.jiraEmail !== undefined) this.mockJiraEmail = patch.secrets.jiraEmail;

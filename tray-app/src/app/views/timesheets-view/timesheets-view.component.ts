@@ -72,6 +72,7 @@ interface DayRow {
   readonly reportedSeconds: number;      // what Tempo gets for the day
   readonly heat: string;                 // the live ▶'s temperature
   readonly entries: readonly ManualEntry[];
+  readonly reported: ReadonlyMap<string, number>;   // entry id → minutes Tempo gets
   readonly openSessions: readonly SessionDetail[];
   readonly closedSessions: readonly SessionDetail[];
   readonly foreign: readonly MonthDayTask[];
@@ -715,6 +716,8 @@ export class TimesheetsViewComponent implements OnInit, OnDestroy {
       reportedSeconds: d.reportedSeconds,
       heat: liveHeat(openSessions),
       entries: d.entries ?? [],
+      reported: new Map(d.tasks.filter(t => t.kind === 'manual' && t.entryId !== undefined)
+        .map(t => [t.entryId!, t.seconds / 60])),
       openSessions,
       closedSessions: sessions.filter(x => !!x.closedBy),
       foreign: d.tasks.filter(t => t.kind === 'foreign'),

@@ -180,7 +180,7 @@
                 <ng-template #plainDur>
                   <span class="c-dur"
                         [class.wheel]="isFresh(e)"
-                        (wheel)="onFreshWheel(e, $event)">{{ showEntryDur(b, e) ? formatDurationHm(displayMinutes(e) * 60000) : '' }}</span>
+                        (wheel)="onFreshWheel(e, $event)">{{ showEntryDur(b, e) ? formatDurationHm(rowMinutes(e) * 60000) : '' }}</span>
                 </ng-template>
               </ng-template>
             </ng-template>

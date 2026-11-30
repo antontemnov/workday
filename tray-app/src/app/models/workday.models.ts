@@ -856,6 +856,14 @@ export interface SettingsConfigSubset {
   readonly browser?: string | null;
   // Manual timer settings. Absent on daemons < 0.56.0.
   readonly timer?: TimerSettings;
+  // Timesheet rounding. Absent on daemons < 0.57.0 — the Settings row hides.
+  readonly report?: ReportSettings;
+}
+
+// Counted time (sessions, timers) goes to Tempo in blocks of this many
+// minutes; 0 = no rounding, exact minutes.
+export interface ReportSettings {
+  readonly roundingMinutes: number;
 }
 
 export interface TimerSettings {

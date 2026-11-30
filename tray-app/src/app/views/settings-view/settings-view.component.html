@@ -431,6 +431,27 @@
         </div>
       </ng-container>
     </div>
+
+    <!-- Timesheets: counted time goes to Tempo in blocks, or to the minute.
+         Hidden on daemons < 0.57.0. -->
+    <div class="settings-section" *ngIf="roundingRowVisible">
+      <h3>Timesheets <span class="sub">what goes to Tempo</span></h3>
+      <div class="opt-row">
+        <div class="left">
+          <span class="name">Rounding</span>
+          <span class="hint">Sessions and timers go to Tempo in blocks of this many minutes; Off sends exact minutes. Applies from this month on.</span>
+        </div>
+        <div class="right">
+          <div class="seg">
+            <button *ngFor="let m of roundingOptions"
+                    [class.active]="isRoundingActive(m)"
+                    (click)="selectRounding(m)">
+              {{ roundingLabel(m) }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </ng-container>
 
   <!-- Versions & updates — last section. Rendered without settings so the App
